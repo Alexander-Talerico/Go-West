@@ -10,8 +10,6 @@ public class Scoreboard extends JPanel {
 
     private List<Player> players = Collections.emptyList();
     private final JPanel list;
-    private final JPanel stuff;
-    private final JButton minButton;
 
     public Scoreboard() {
         this(Collections.emptyList());
@@ -21,7 +19,6 @@ public class Scoreboard extends JPanel {
         this.players = initialPlayers != null ? initialPlayers : Collections.emptyList();
 
         setLayout(new BorderLayout(0, 8));
-        setPreferredSize(new Dimension(240, 320));
         setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(new Color(160, 160, 160), 2),
             BorderFactory.createEmptyBorder(10, 10, 10, 10)
@@ -44,36 +41,12 @@ public class Scoreboard extends JPanel {
         top.add(Box.createVerticalStrut(4));
         top.add(subtitle);
 
-        minButton = new JButton("Minimize");
-        minButton.setFocusPainted(false);
-
-        stuff = new JPanel(new BorderLayout());
-        stuff.setOpaque(false);
-
         list = new JPanel();
         list.setOpaque(false);
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
-        stuff.add(list, BorderLayout.NORTH);
-
-        minButton.addActionListener(e -> {
-            if (stuff.isVisible()) {
-                stuff.setVisible(false);
-                minButton.setText("Expand");
-            } else {
-                stuff.setVisible(true);
-                minButton.setText("Minimize");
-            }
-            revalidate();
-            repaint();
-        });
-
-        JPanel middle = new JPanel(new BorderLayout(0, 8));
-        middle.setOpaque(false);
-        middle.add(minButton, BorderLayout.NORTH);
-        middle.add(stuff, BorderLayout.CENTER);
 
         add(top, BorderLayout.NORTH);
-        add(middle, BorderLayout.CENTER);
+        add(list, BorderLayout.CENTER);
 
         refreshScores();
     }

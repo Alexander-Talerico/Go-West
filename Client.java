@@ -1,5 +1,6 @@
 import java.io.*;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
 import javax.swing.*;
 import java.awt.*;
 
@@ -61,8 +62,8 @@ public class Client {
     public static void main(String[] args) {
         try (
             Socket socket = connectToServer();
-            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-            PrintWriter out = new PrintWriter(socket.getOutputStream(), true)
+            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            PrintWriter out = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8)
         ) {
             in.readLine();
 
@@ -188,18 +189,18 @@ public class Client {
             final int gamePlayers = finalPlayerCount;
             final Tilecraft[] gameWindow = new Tilecraft[1];
             SwingUtilities.invokeAndWait(() -> {
-                gameWindow[0] = new Tilecraft(gamePlayers);
+                gameWindow[0] = new Tilecraft(gamePlayers, true);
                 gameWindow[0].setVisible(true);
             });
 
-            String message;
-            while ((message = in.readLine()) != null) {
-                final String msg = message;
-                SwingUtilities.invokeLater(() -> {
-                    if (gameWindow[0] != null) {
-                        gameWindow[0].handleNetworkMessage(msg);
-                    }
-                });
+            try {
+                String message;
+                while ((message = in.readLine()) != null) {
+                    final String msg = message;
+                    SwingUtilities.invokeLater(() -> gameWindow[0].handleNetworkMessage(msg));
+                }
+            } finally {
+                SwingUtilities.invokeLater(() -> gameWindow[0].disconnectChat());
             }
 
         } catch (Exception e) {

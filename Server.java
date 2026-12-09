@@ -1,5 +1,6 @@
 import java.io.*;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import javax.swing.*;
 import java.awt.*;
@@ -9,6 +10,7 @@ public class Server {
     private static final int PORT = 5000;
     private static final int DISCOVERY_PORT = 5001;
     private static final int MAX_PLAYERS = 4;
+    private static final int MAX_CHAT_LENGTH = 300;
     private static final String DISCOVERY_REQUEST = "TILECRAFT_DISCOVER";
     private static final String DISCOVERY_RESPONSE = "TILECRAFT_SERVER:";
     private static final Map<String, Room> rooms = new HashMap<>();
@@ -69,11 +71,32 @@ public class Server {
 
     private static class Room {
         final java.util.List<PrintWriter> clients = new ArrayList<>();
+        final Map<PrintWriter, Integer> playerNumbers = new HashMap<>();
         boolean started = false;
 
         synchronized int addClient(PrintWriter out) {
             clients.add(out);
             return clients.size();
+        }
+
+        synchronized void startGame() {
+            if (started) return;
+
+            for (int i = 0; i < clients.size(); i++) {
+                playerNumbers.put(clients.get(i), i + 1);
+            }
+            started = true;
+            broadcastToAll("START:" + clients.size());
+            System.out.println("Game started with " + clients.size() + " player(s)!");
+        }
+
+        synchronized void broadcastChat(String message, PrintWriter sender) {
+            Integer playerNumber = playerNumbers.get(sender);
+            String text = message.strip();
+            if (playerNumber != null && !text.isEmpty() && text.length() <= MAX_CHAT_LENGTH) {
+                // Echo to the sender too so every client displays the server's label and order.
+                broadcastToAll("CHAT:" + playerNumber + ":" + text);
+            }
         }
 
         synchronized void broadcastToAll(String message) {
@@ -159,10 +182,10 @@ public class Server {
 
         try {
             BufferedReader in = new BufferedReader(
-                new InputStreamReader(socket.getInputStream()));
+                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
 
             out = new PrintWriter(
-                socket.getOutputStream(), true);
+                socket.getOutputStream(), true, StandardCharsets.UTF_8);
 
             out.println("READY");
 
@@ -216,14 +239,9 @@ public class Server {
             String line;
             while ((line = in.readLine()) != null) {
                 if (line.equals("HOST_START")) {
-                    synchronized (currentRoom) {
-                        if (!currentRoom.started) {
-                            currentRoom.started = true;
-                            int totalPlayers = currentRoom.clients.size();
-                            currentRoom.broadcastToAll("START:" + totalPlayers);
-                            System.out.println("Game started with " + totalPlayers + " player(s)!");
-                        }
-                    }
+                    currentRoom.startGame();
+                } else if (line.startsWith("CHAT:")) {
+                    currentRoom.broadcastChat(line.substring(5), out);
                 } else {
                     currentRoom.broadcastExcept(line, out);
                 }
@@ -235,6 +253,7 @@ public class Server {
             if (currentRoom != null && out != null) {
                 synchronized (currentRoom) {
                     currentRoom.clients.remove(out);
+                    currentRoom.playerNumbers.remove(out);
                 }
             }
             try {
