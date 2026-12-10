@@ -92,6 +92,7 @@ public class Server {
     }
 
     public static void main(String[] args) {
+        Database.initialize();
         SwingUtilities.invokeLater(() -> {
             JFrame frame = new JFrame("Tilecraft Server");
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -129,7 +130,6 @@ public class Server {
             frame.setVisible(true);
         });
 
-        // Start Core Server Socket & Discovery
         try {
             serverSocket = new ServerSocket(PORT);
             startDiscoveryListener();
@@ -152,7 +152,32 @@ public class Server {
             e.printStackTrace();
         }
     }
+private static void savePlayerStats(
+        String username,
+        double points,
+        int tilesPlaced) {
 
+    try {
+        PlayerStats current = Database.login(username);
+
+        Database.updateStats(
+            username,
+            current.getTotalPoints() + points,
+            current.getTilesPlaced() + tilesPlaced,
+            current.getGamesPlayed() + 1
+        );
+
+        System.out.println(
+            "Statistics saved for " + username
+        );
+
+    } catch (Exception e) {
+        System.out.println(
+            "Could not save statistics for " + username
+        );
+        e.printStackTrace();
+    }
+}
     private static void handleClient(Socket socket) {
         Room currentRoom = null;
         PrintWriter out = null;
@@ -164,12 +189,48 @@ public class Server {
             out = new PrintWriter(
                 socket.getOutputStream(), true);
 
-            out.println("READY");
+            out.println("LOGIN");
 
-            String action = in.readLine();
-            if (action == null) {
-                return;
-            }
+String loginRequest = in.readLine();
+
+if (loginRequest == null ||
+    !loginRequest.startsWith("LOGIN:")) {
+
+    out.println("ERROR:Invalid login request.");
+    return;
+}
+
+String username = loginRequest.substring(6).trim();
+PlayerStats player;
+
+try {
+    player = Database.login(username);
+
+} catch (IllegalArgumentException e) {
+    out.println("ERROR:" + e.getMessage());
+    return;
+
+} catch (Exception e) {
+     System.out.println("PLAYER LOGIN FAILED!");
+    e.printStackTrace();
+
+    out.println("ERROR:" + e.getMessage());
+    return;
+}
+
+out.println("WELCOME:" + player.getUsername()
++ "|"+ player.getTotalPoints()+"|"+player.getTilesPlaced()+"|"+player.getGamesPlayed()
+);
+
+System.out.println(
+    player.getUsername() + " logged into Tilecraft."
+);
+
+String action = in.readLine();
+
+if (action == null) {
+    return;
+}
 
             if (action.equals("CREATE")) {
                 String code = generateRoomCode();
@@ -224,11 +285,34 @@ public class Server {
                             System.out.println("Game started with " + totalPlayers + " player(s)!");
                         }
                     }
-                } else {
+                } else if (line.startsWith("SAVE_STATS:")) {
+
+            String[] stats = line.substring(11).split("\\|");
+
+            if (stats.length == 3) {
+                try {
+                    double points = Double.parseDouble(stats[0]);
+                    int tilesPlaced = Integer.parseInt(stats[1]);
+                    int gamesPlayed = Integer.parseInt(stats[2]);
+                    Database.addGameStats(
+                        player.getUsername(),
+                        points,
+                        tilesPlaced,
+                        gamesPlayed
+                    );
+
+                    out.println("STATS_SAVED");
+                    System.out.println("Stats saved for " + player.getUsername());
+
+                } catch (Exception e) {
+                out.println("ERROR:Could not save statistics.");
+                e.printStackTrace();
+                }
+            }
+        }else {
                     currentRoom.broadcastExcept(line, out);
                 }
             }
-
         } catch (Exception e) {
             System.out.println("Player disconnected.");
         } finally {

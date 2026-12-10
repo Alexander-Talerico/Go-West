@@ -31,16 +31,20 @@ public class Tilecraft extends JFrame {
     private final JButton btnEndTurn = new JButton("End Turn");
 
     private final Set<String> claimedFeatureNodes = new HashSet<>();
+    private final String username;
 
     public Tilecraft() {
-        this(DEFAULT_PLAYER_COUNT);
+        this(DEFAULT_PLAYER_COUNT,"Guest");
     }
-
     public Tilecraft(int playerCount) {
+    this(playerCount, "Guest");
+    }
+    public Tilecraft(int playerCount,String username) {
+        this.username=username;
         this.boardGrid = new Grid();
         TileGenerator.setGrid(boardGrid);
 
-        this.gameState = new GameState(playerCount);
+        this.gameState = new GameState(playerCount,this.username);
         this.scoreboard = new Scoreboard(gameState.getPlayers());
 
         TileGenerator.setCanPlaceCheck(() -> !gameState.isGameOver() && !gameState.isTilePlacedThisTurn());
@@ -142,6 +146,16 @@ public class Tilecraft extends JFrame {
                 ? String.format("Winner: %s with %.2f points!", winner.getName(), bestScore)
                 : "Game Over!";
             JOptionPane.showMessageDialog(this, msg, "Game Over", JOptionPane.INFORMATION_MESSAGE);
+            Player loggedInPlayer = gameState.getPlayers().get(0);
+            try {
+                TileGenerator.sendNetworkMessage(
+                "SAVE_STATS:" + loggedInPlayer.getScore()
+                + "|" + gameState.getTilesPlaced(gameState.getCurrentPlayerIndex())
+                + "|1"
+            );
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
         }
     }
 

@@ -130,24 +130,106 @@ private static class BackgroundPanel extends JPanel {
             PrintWriter out = new PrintWriter(
                 socket.getOutputStream(), true)
         ) {
-            in.readLine();
-
-            final int[] selectedChoice = {-1};
-
+        
+        String loginPrompt = in.readLine();
+        final int[] selectedChoice = {-1};
+        final String[] loggedInUsername = {null};
         JFrame menuFrame = new JFrame("Tilecraft Multiplayer");
+        JLabel statsLabel = new JLabel(
+            "Not logged in",
+            SwingConstants.CENTER
+        );
+        statsLabel.setForeground(Color.WHITE);
+        statsLabel.setFont(new Font("SansSerif", Font.BOLD, 16));
         BackgroundPanel backgroundPanel = new BackgroundPanel("background.png");
         backgroundPanel.setLayout(new GridBagLayout());
+        JTextField usernameField = new JTextField(15);
+        JButton loginButton = new JButton("Login");
         JButton createButton = new JButton("Create Room");
         JButton joinButton = new JButton("Join Room");
+        usernameField.setPreferredSize(new Dimension(200, 42));
+        loginButton.setPreferredSize(new Dimension(200, 42));
         createButton.setFont(new Font("SansSerif", Font.BOLD, 20));
         joinButton.setFont(new Font("SansSerif", Font.BOLD, 20));
         createButton.setPreferredSize(new Dimension(200, 42));
         joinButton.setPreferredSize(new Dimension(200, 42));
+        backgroundPanel.setLayout(new GridBagLayout());
+        JPanel loginPanel = new JPanel(new GridLayout(2, 1, 0, 12));
+        loginPanel.setOpaque(false);
+        loginPanel.setPreferredSize(new Dimension(240, 100));
+        loginPanel.add(usernameField);
+        loginPanel.add(loginButton);
+        JPanel roomPanel = new JPanel(new GridLayout(2, 1, 0, 12));
+        roomPanel.setOpaque(false);
+        roomPanel.setPreferredSize(new Dimension(240, 100));
+        roomPanel.add(createButton);
+        roomPanel.add(joinButton);
         GridBagConstraints gbc = new GridBagConstraints();
+        gbc.gridy = 0;
+        gbc.insets = new Insets(0, 40, 0, 40);
+        gbc.anchor = GridBagConstraints.CENTER;
+        gbc.fill = GridBagConstraints.NONE;
+        gbc.weighty = 0;
         gbc.gridx = 0;
-        gbc.insets = new Insets(12, 0, 12, 0);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
+        backgroundPanel.add(loginPanel, gbc);
+        gbc.gridx = 1;
+        backgroundPanel.add(roomPanel, gbc);
+        loginButton.addActionListener(e -> {
+        String username = usernameField.getText().trim();
+        if (!username.matches("[a-zA-Z0-9_]{3,20}")) {
+        JOptionPane.showMessageDialog(
+            menuFrame,
+            "Username must be 3-20 characters.\n"
+            + "Use letters, numbers, and underscores only."
+        );
+        return;
+    }
 
+    out.println("LOGIN:" + username);
+
+    try {
+        String response = in.readLine();
+        if (response == null) {
+            JOptionPane.showMessageDialog(
+                menuFrame,
+                "Connection lost."
+            );
+            return;
+        }
+        if (response.startsWith("WELCOME:")) {
+            String[] stats = response.substring(8).split("\\|");
+            String playerName = stats[0];
+            loggedInUsername[0] = playerName;
+            double totalPoints = Double.parseDouble(stats[1]);
+            int tilesPlaced = Integer.parseInt(stats[2]);
+            int gamesPlayed = Integer.parseInt(stats[3]);
+            statsLabel.setText(
+                "<html><center>"
+                + "Player: " + playerName
+                + "     |     Total Points: " + totalPoints
+                + "     |     Tiles Placed: " + tilesPlaced
+                + "     |     Games Played: " + gamesPlayed
+                + "</center></html>"
+            );
+            usernameField.setEnabled(false);
+            loginButton.setEnabled(false);
+            JOptionPane.showMessageDialog(
+                menuFrame,
+                "Welcome to Tilecraft, " + playerName + "!"
+            );
+        } else {
+            JOptionPane.showMessageDialog(
+                menuFrame,
+                response.replace("ERROR:", "")
+            );
+        }
+    } catch (IOException | NumberFormatException ex) {
+        JOptionPane.showMessageDialog(
+            menuFrame,
+            "Login failed: " + ex.getMessage()
+        );
+    }
+});
         createButton.addActionListener(e -> {
             selectedChoice[0] = 0;
             menuFrame.dispose();
@@ -164,7 +246,15 @@ private static class BackgroundPanel extends JPanel {
         gbc.gridy = 1;
         backgroundPanel.add(joinButton, gbc);
 
-        menuFrame.setContentPane(backgroundPanel);
+        menuFrame.setLayout(new BorderLayout());
+        menuFrame.add(backgroundPanel, BorderLayout.CENTER);
+        JPanel statsPanel = new JPanel(new BorderLayout());
+        statsPanel.setOpaque(false);
+        statsPanel.setBorder(
+        BorderFactory.createEmptyBorder(10, 10, 15, 10)
+        );
+        statsPanel.add(statsLabel, BorderLayout.CENTER);
+        menuFrame.add(statsPanel, BorderLayout.SOUTH);
         menuFrame.setSize(900, 650);
         menuFrame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         menuFrame.setLocationRelativeTo(null);
@@ -210,8 +300,6 @@ private static class BackgroundPanel extends JPanel {
                     JOptionPane.showMessageDialog(null, "Could not join a room.");
                     return;
                 }
-
-                //String code = JOptionPane.showInputDialog(null, "Enter room code:");
                 final String[] enteredCode = {null};
 
             JFrame codeFrame = new JFrame("Join Room");
@@ -247,15 +335,14 @@ private static class BackgroundPanel extends JPanel {
             codeFrame.setResizable(false);
             codeFrame.setVisible(true);
 
-while (codeFrame.isDisplayable() && enteredCode[0] == null) {
-    Thread.sleep(100);
-}
+            while (codeFrame.isDisplayable() && enteredCode[0] == null) {
+                Thread.sleep(100);
+            }
+            String code = enteredCode[0];
 
-String code = enteredCode[0];
-
-if (code == null || code.isEmpty()) {
-    return;
-}
+            if (code == null || code.isEmpty()) {
+                return;
+            }
 
                 roomCode = code.trim().toUpperCase();
                 out.println(roomCode);
@@ -287,47 +374,29 @@ if (code == null || code.isEmpty()) {
             JLabel statusLabel = new JLabel("Players in room: " + startCount + " / 4", SwingConstants.CENTER);
             JTextArea logArea = new JTextArea(6, 28);
             JButton startButton = new JButton("Start Game");
-
             SwingUtilities.invokeAndWait(() -> {
                 lobbyFrame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
                 lobbyFrame.setLayout(new BorderLayout(10, 10));
-
                 JPanel topPanel = new JPanel(new GridLayout(2, 1, 8, 8));
                 topPanel.setOpaque(false);
                 topPanel.setBorder(BorderFactory.createEmptyBorder(315, 15, 5, 15));
-
                 JLabel codeLabel = new JLabel("Room Code: " + finalCode, SwingConstants.CENTER);
                 codeLabel.setFont(new Font("SansSerif", Font.BOLD, 20));
                 codeLabel.setForeground(Color.WHITE);
-                 codeLabel.setOpaque(false);
-               
+                codeLabel.setOpaque(false);
                 statusLabel.setFont(new Font("SansSerif", Font.PLAIN, 14));
                 statusLabel.setForeground(Color.WHITE);
                 statusLabel.setOpaque(false);
                 topPanel.add(codeLabel);
                 topPanel.add(statusLabel);
                 lobbyFrame.add(topPanel, BorderLayout.NORTH);
-
-                /*logArea.setEditable(false);
-                logArea.setFont(new Font("SansSerif", Font.PLAIN, 13));
-                if (finalIsHost) {
-                    logArea.append("You created the room (Player 1).\n");
-                    logArea.append("You can start now (1-4 players) or wait for others.\n");
-                } else {
-                    logArea.append("Joined room as Player " + startCount + "!\n");
-                    logArea.append("Waiting for the host to start the game...\n");
-                }
-                */
                 JScrollPane scroll = new JScrollPane(logArea);
                 scroll.setOpaque(false);
                 scroll.getViewport().setOpaque(false);
-
                 scroll.setBorder(null);
-
                 logArea.setOpaque(false);
                 logArea.setBackground(new Color(0, 0, 0, 0));
                 logArea.setForeground(Color.WHITE);
-
                 lobbyFrame.add(scroll, BorderLayout.CENTER);
 
                 if (finalIsHost) {
@@ -369,7 +438,7 @@ if (code == null || code.isEmpty()) {
             final int gamePlayers = finalPlayerCount;
             final Tilecraft[] gameWindow = new Tilecraft[1];
             SwingUtilities.invokeAndWait(() -> {
-                gameWindow[0] = new Tilecraft(gamePlayers);
+                gameWindow[0] = new Tilecraft(gamePlayers, loggedInUsername[0]);
                 gameWindow[0].setVisible(true);
             });
 

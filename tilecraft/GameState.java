@@ -15,30 +15,43 @@ public class GameState {
     private int currentPlayerIndex = 0;
     private int turnCount = 1;
     private Tile currentTile;
-
+    private int tilesPlaced = 0;
     private boolean tilePlacedThisTurn = false;
     private boolean claimedThisTurn = false;
     private boolean gameOver = false;
+    private final int[] tilesPlacedByPlayer;
 
     public GameState(int numberOfPlayers) {
-        if (numberOfPlayers < 1) {
-            throw new IllegalArgumentException("Must have at least 1 player.");
-        }
-
-        Color[] defaultColors = {
-            new Color(30, 90, 180),   // Player 1 (Blue)
-            new Color(190, 40, 40),   // Player 2 (Red)
-            new Color(30, 140, 40),   // Player 3 (Green)
-            new Color(180, 120, 20),  // Player 4 (Gold)
-        };
-
-        for (int i = 0; i < numberOfPlayers; i++) {
-            Color color = defaultColors[i % defaultColors.length];
-            players.add(new Player(i + 1, "Player " + (i + 1), color));
-        }
-
-        drawNewTile();
+    this(numberOfPlayers, "Guest");
     }
+
+public GameState(int numberOfPlayers, String username) {
+    if (numberOfPlayers < 1) {
+        throw new IllegalArgumentException("Must have at least 1 player.");
+    }
+
+    tilesPlacedByPlayer = new int[numberOfPlayers];
+
+    Color[] defaultColors = {
+        new Color(30, 90, 180),//player 1
+        new Color(190, 40, 40),//player 2
+        new Color(30, 140, 40),//player 3
+        new Color(180, 120, 20),//player 4
+    };
+
+    for (int i = 0; i < numberOfPlayers; i++) {
+        Color color = defaultColors[i % defaultColors.length];
+
+        String name = (i == 0)
+            ? (username == null || username.trim().isEmpty()
+                ? "Guest" : username.trim())
+            : "Player " + (i + 1);
+
+        players.add(new Player(i + 1, name, color));
+    }
+
+    drawNewTile();
+}
 
     public void drawNewTile() {
         if (!gameOver) {
@@ -49,8 +62,11 @@ public class GameState {
     }
 
     public void markTilePlaced() {
+         if (!tilePlacedThisTurn) {
+        tilesPlacedByPlayer[currentPlayerIndex]++;
         this.tilePlacedThisTurn = true;
         this.currentTile = null;
+    }
     }
 
     public boolean isTilePlacedThisTurn() {
@@ -108,4 +124,7 @@ public class GameState {
     public List<Player> getPlayers() {
         return Collections.unmodifiableList(players);
     }
+    public int getTilesPlaced(int playerIndex) {
+    return tilesPlacedByPlayer[playerIndex];
+}
 }
