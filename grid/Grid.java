@@ -3,6 +3,7 @@ package grid;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -12,9 +13,7 @@ import java.net.URL;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
-import javax.swing.JFrame;
 import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
 
 import tilecraft.Tile;
 import tilecraft.TileGenerator;
@@ -28,6 +27,8 @@ public class Grid extends JPanel {
     public static final int TILE_SIZE = 30;
     public static final int WEST_WIDTH = 60;
     public static final int EAST_WIDTH = 60;
+    private static final int BOARD_WIDTH = WEST_WIDTH + COLUMNS * TILE_SIZE + EAST_WIDTH;
+    private static final int BOARD_HEIGHT = ROWS * TILE_SIZE;
     private static final int[] EAST_ROAD_ROWS = {1, 3, 5, 7, 9};
     private final Tile[] eastRoadTiles = new Tile[EAST_ROAD_ROWS.length];
 
@@ -39,10 +40,8 @@ public class Grid extends JPanel {
     private Clip placeSound;
 
     public Grid() {
-        int width = WEST_WIDTH + COLUMNS * TILE_SIZE + EAST_WIDTH;
-        int height = ROWS * TILE_SIZE;
-
-        setPreferredSize(new Dimension(width, height));
+        // Leave enough height for the board to grow when the sidebar is hidden.
+        setPreferredSize(new Dimension(BOARD_WIDTH, ROWS * (TILE_SIZE + 6)));
 
         for (int i = 0; i < eastRoadTiles.length; i++) {
             Tile road = new Tile("east-start-" + (i + 1), TileDeck.ROAD_STRAIGHT);
@@ -55,22 +54,12 @@ public class Grid extends JPanel {
         addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent event) {
-                int x = event.getX();
-                int y = event.getY();
-
-                if (x < WEST_WIDTH ||
-                    x >= WEST_WIDTH + COLUMNS * TILE_SIZE ||
-                    y < 0 ||
-                    y >= ROWS * TILE_SIZE) {
-                    return;
-                }
-
-                int column = (x - WEST_WIDTH) / TILE_SIZE;
-                int row = y / TILE_SIZE;
+                int[] cell = getGridAndSubCellAt(event.getPoint());
+                if (cell == null) return;
 
                 handleCellAction(
-                    row,
-                    column,
+                    cell[0],
+                    cell[1],
                     event.getButton(),
                     event.isShiftDown(),
                     false
@@ -88,17 +77,9 @@ public class Grid extends JPanel {
         addMouseMotionListener(new MouseMotionAdapter() {
             @Override
             public void mouseMoved(MouseEvent event) {
-                int newRow = -1;
-                int newColumn = -1;
-
-                if (event.getX() >= WEST_WIDTH &&
-                    event.getX() < WEST_WIDTH + COLUMNS * TILE_SIZE &&
-                    event.getY() >= 0 &&
-                    event.getY() < ROWS * TILE_SIZE) {
-
-                    newColumn = (event.getX() - WEST_WIDTH) / TILE_SIZE;
-                    newRow = event.getY() / TILE_SIZE;
-                }
+                int[] cell = getGridAndSubCellAt(event.getPoint());
+                int newRow = cell == null ? -1 : cell[0];
+                int newColumn = cell == null ? -1 : cell[1];
 
                 if (newRow != hoveredRow || newColumn != hoveredColumn) {
                     hoveredRow = newRow;
@@ -113,22 +94,32 @@ public class Grid extends JPanel {
         return board;
     }
 
+    private double getBoardScale() {
+        return Math.min((double) getWidth() / BOARD_WIDTH, (double) getHeight() / BOARD_HEIGHT);
+    }
+
     public int[] getGridAndSubCellAt(Point pt) {
-        int x = pt.x;
-        int y = pt.y;
-        if (x < WEST_WIDTH || x >= WEST_WIDTH + COLUMNS * TILE_SIZE || y < 0 || y >= ROWS * TILE_SIZE) {
+        double scale = getBoardScale();
+        if (scale <= 0) return null;
+
+        double x = pt.x / scale - WEST_WIDTH;
+        double y = pt.y / scale;
+        if (x < 0 || x >= COLUMNS * TILE_SIZE || y < 0 || y >= BOARD_HEIGHT) {
             return null;
         }
-        int col = (x - WEST_WIDTH) / TILE_SIZE;
-        int row = y / TILE_SIZE;
 
-        int localX = (x - WEST_WIDTH) % TILE_SIZE;
-        int localY = y % TILE_SIZE;
-
-        int subCol = Math.min(2, (localX * 3) / TILE_SIZE);
-        int subRow = Math.min(2, (localY * 3) / TILE_SIZE);
-
+        int col = (int) (x / TILE_SIZE);
+        int row = (int) (y / TILE_SIZE);
+        int subCol = (int) ((x % TILE_SIZE) * 3 / TILE_SIZE);
+        int subRow = (int) ((y % TILE_SIZE) * 3 / TILE_SIZE);
         return new int[]{row, col, subRow, subCol};
+    }
+
+    public Point getSubCellCenter(int row, int col, int subRow, int subCol) {
+        double scale = getBoardScale();
+        double x = WEST_WIDTH + (col + (subCol + 0.5) / 3) * TILE_SIZE;
+        double y = (row + (subRow + 0.5) / 3) * TILE_SIZE;
+        return new Point((int) Math.round(x * scale), (int) Math.round(y * scale));
     }
 
     public void handleCellAction(
@@ -184,8 +175,13 @@ public class Grid extends JPanel {
     }
 
     @Override
-    protected void paintComponent(Graphics graphics) {
-        super.paintComponent(graphics);
+    protected void paintComponent(Graphics screen) {
+        super.paintComponent(screen);
+        double scale = getBoardScale();
+        if (scale <= 0) return;
+
+        Graphics2D graphics = (Graphics2D) screen.create();
+        graphics.scale(scale, scale);
         drawSideAreas(graphics);
 
         for (int row = 0; row < ROWS; row++) {
@@ -215,10 +211,11 @@ public class Grid extends JPanel {
                 }
             }
         }
+        graphics.dispose();
     }
 
     private void drawSideAreas(Graphics graphics) {
-        int height = ROWS * TILE_SIZE;
+        int height = BOARD_HEIGHT;
         int eastX = WEST_WIDTH + COLUMNS * TILE_SIZE;
 
         graphics.setColor(new Color(95, 110, 105));

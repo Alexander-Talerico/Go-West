@@ -1,280 +1,270 @@
 import java.io.*;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import javax.swing.*;
 import java.awt.*;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+
 import tilecraft.Tilecraft;
 import tilecraft.TileGenerator;
 
 public class Client {
-private static final int PORT = 5000;
-private static final int DISCOVERY_PORT = 5001;
-private static final String DISCOVERY_REQUEST = "TILECRAFT_DISCOVER";
-private static final String DISCOVERY_RESPONSE = "TILECRAFT_SERVER:";
+
+    private static final int PORT = 5000;
+    private static final int DISCOVERY_PORT = 5001;
+    private static final String DISCOVERY_REQUEST = "TILECRAFT_DISCOVER";
+    private static final String DISCOVERY_RESPONSE = "TILECRAFT_SERVER:";
 
     private static Socket connectToServer() throws IOException {
-    try {
-        Socket socket = new Socket();
-        socket.connect(
-            new InetSocketAddress("127.0.0.1", PORT),
-            1000
-        );
-        System.out.println("Connected to local server.");
-        return socket;
+        try {
+            Socket socket = new Socket();
+            socket.connect(new InetSocketAddress("127.0.0.1", PORT), 1000);
+            System.out.println("Connected to local server.");
+            return socket;
+        } catch (IOException ignored) {}
 
-    } catch (IOException ignored) {
-    }
+        System.out.println("Searching for Tilecraft servers...");
 
-    System.out.println("Searching for Tilecraft servers...");
+        try (DatagramSocket discoverySocket = new DatagramSocket()) {
+            discoverySocket.setBroadcast(true);
+            discoverySocket.setSoTimeout(4000);
 
-    try (DatagramSocket discoverySocket = new DatagramSocket()) {
-
-        discoverySocket.setBroadcast(true);
-        discoverySocket.setSoTimeout(4000);
-
-        byte[] requestData = DISCOVERY_REQUEST.getBytes();
-        DatagramPacket request = new DatagramPacket(
-            requestData,
-            requestData.length,
-            InetAddress.getByName("255.255.255.255"),
-            DISCOVERY_PORT
-        );
-
-        discoverySocket.send(request);
-
-        byte[] responseBuffer = new byte[1024];
-
-        while (true) {
-
-            DatagramPacket response = new DatagramPacket(
-                responseBuffer,
-                responseBuffer.length
+            byte[] requestData = DISCOVERY_REQUEST.getBytes(StandardCharsets.UTF_8);
+            DatagramPacket request = new DatagramPacket(
+                requestData,
+                requestData.length,
+                InetAddress.getByName("255.255.255.255"),
+                DISCOVERY_PORT
             );
 
-            discoverySocket.receive(response);
+            discoverySocket.send(request);
+            byte[] responseBuffer = new byte[1024];
 
-            String message = new String(
-                response.getData(),
-                0,
-                response.getLength()
-            ).trim();
+            while (true) {
+                DatagramPacket response = new DatagramPacket(responseBuffer, responseBuffer.length);
+                discoverySocket.receive(response);
 
-            if (message.startsWith(DISCOVERY_RESPONSE)) {
+                String message = new String(
+                    response.getData(),
+                    0,
+                    response.getLength(),
+                    StandardCharsets.UTF_8
+                ).trim();
 
-                int serverPort = Integer.parseInt(
-                    message.substring(DISCOVERY_RESPONSE.length())
-                );
+                if (message.startsWith(DISCOVERY_RESPONSE)) {
+                    int serverPort = Integer.parseInt(
+                        message.substring(DISCOVERY_RESPONSE.length())
+                    );
+                    InetAddress serverAddress = response.getAddress();
 
-                InetAddress serverAddress = response.getAddress();
+                    System.out.println("Found Tilecraft server at: " + serverAddress.getHostAddress());
 
-                System.out.println(
-                    "Found Tilecraft server at: "
-                    + serverAddress.getHostAddress()
-                );
+                    Socket socket = new Socket();
+                    socket.connect(new InetSocketAddress(serverAddress, serverPort), 3000);
+                    System.out.println("Connected to Tilecraft server!");
+                    return socket;
+                }
+            }
+        } catch (SocketTimeoutException e) {
+            throw new IOException(
+                "No Tilecraft server found on your local network.\n"
+                + "Make sure someone has started the server.",
+                e
+            );
+        }
+    }
 
-                Socket socket = new Socket();
+    private static class BackgroundPanel extends JPanel {
+        private BufferedImage background;
 
-                socket.connect(
-                    new InetSocketAddress(serverAddress, serverPort),
-                    3000
-                );
-
-                System.out.println("Connected to Tilecraft server!");
-
-                return socket;
+        public BackgroundPanel(String imagePath) {
+            setBackground(new Color(45, 55, 65));
+            try {
+                File f = new File(imagePath);
+                if (f.exists()) {
+                    background = ImageIO.read(f);
+                }
+            } catch (IOException e) {
+                System.out.println("Could not load " + imagePath);
             }
         }
 
-    } catch (SocketTimeoutException e) {
-        throw new IOException(
-            "No Tilecraft server found on your local network.\n"
-            + "Make sure someone has started the server.",
-            e
-        );
-    }
-}
-private static class BackgroundPanel extends JPanel {
-    private BufferedImage background;
-
-    public BackgroundPanel(String imagePath) {
-        try {
-            background = ImageIO.read(new File(imagePath));
-        } catch (IOException e) {
-            System.out.println("Could not load background.png");
-            e.printStackTrace();
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            if (background != null) {
+                g.drawImage(background, 0, 0, getWidth(), getHeight(), this);
+            }
         }
     }
-    @Override
-    protected void paintComponent(Graphics g) {
-        super.paintComponent(g);
 
-        if (background != null) {
-            g.drawImage(
-                background,
-                0,
-                0,
-                getWidth(),
-                getHeight(),
-                this
-            );
-        }
-    }
-}
     public static void main(String[] args) {
-
         try (
             Socket socket = connectToServer();
             BufferedReader in = new BufferedReader(
-                new InputStreamReader(socket.getInputStream()));
+                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
             PrintWriter out = new PrintWriter(
-                socket.getOutputStream(), true)
+                socket.getOutputStream(), true, StandardCharsets.UTF_8)
         ) {
-        
-        String loginPrompt = in.readLine();
-        final int[] selectedChoice = {-1};
-        final String[] loggedInUsername = {null};
-        JFrame menuFrame = new JFrame("Tilecraft Multiplayer");
-        JLabel statsLabel = new JLabel(
-            "Not logged in",
-            SwingConstants.CENTER
-        );
-        statsLabel.setForeground(Color.WHITE);
-        statsLabel.setFont(new Font("SansSerif", Font.BOLD, 16));
-        BackgroundPanel backgroundPanel = new BackgroundPanel("background.png");
-        backgroundPanel.setLayout(new GridBagLayout());
-        JTextField usernameField = new JTextField(15);
-        JButton loginButton = new JButton("Login");
-        JButton createButton = new JButton("Create Room");
-        JButton joinButton = new JButton("Join Room");
-        usernameField.setPreferredSize(new Dimension(200, 42));
-        loginButton.setPreferredSize(new Dimension(200, 42));
-        createButton.setFont(new Font("SansSerif", Font.BOLD, 20));
-        joinButton.setFont(new Font("SansSerif", Font.BOLD, 20));
-        createButton.setPreferredSize(new Dimension(200, 42));
-        joinButton.setPreferredSize(new Dimension(200, 42));
-        backgroundPanel.setLayout(new GridBagLayout());
-        JPanel loginPanel = new JPanel(new GridLayout(2, 1, 0, 12));
-        loginPanel.setOpaque(false);
-        loginPanel.setPreferredSize(new Dimension(240, 100));
-        loginPanel.add(usernameField);
-        loginPanel.add(loginButton);
-        JPanel roomPanel = new JPanel(new GridLayout(2, 1, 0, 12));
-        roomPanel.setOpaque(false);
-        roomPanel.setPreferredSize(new Dimension(240, 100));
-        roomPanel.add(createButton);
-        roomPanel.add(joinButton);
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.gridy = 0;
-        gbc.insets = new Insets(0, 40, 0, 40);
-        gbc.anchor = GridBagConstraints.CENTER;
-        gbc.fill = GridBagConstraints.NONE;
-        gbc.weighty = 0;
-        gbc.gridx = 0;
-        backgroundPanel.add(loginPanel, gbc);
-        gbc.gridx = 1;
-        backgroundPanel.add(roomPanel, gbc);
-        loginButton.addActionListener(e -> {
-        String username = usernameField.getText().trim();
-        if (!username.matches("[a-zA-Z0-9_]{3,20}")) {
-        JOptionPane.showMessageDialog(
-            menuFrame,
-            "Username must be 3-20 characters.\n"
-            + "Use letters, numbers, and underscores only."
-        );
-        return;
-    }
+            String loginPrompt = in.readLine();
+            if (loginPrompt == null) {
+                throw new IOException("Server closed connection before login.");
+            }
 
-    out.println("LOGIN:" + username);
+            final int[] selectedChoice = {-1};
+            final String[] loggedInUsername = {null};
+            final JFrame[] menuFrameRef = new JFrame[1];
 
-    try {
-        String response = in.readLine();
-        if (response == null) {
-            JOptionPane.showMessageDialog(
-                menuFrame,
-                "Connection lost."
-            );
-            return;
-        }
-        if (response.startsWith("WELCOME:")) {
-            String[] stats = response.substring(8).split("\\|");
-            String playerName = stats[0];
-            loggedInUsername[0] = playerName;
-            double totalPoints = Double.parseDouble(stats[1]);
-            int tilesPlaced = Integer.parseInt(stats[2]);
-            int gamesPlayed = Integer.parseInt(stats[3]);
-            statsLabel.setText(
-                "<html><center>"
-                + "Player: " + playerName
-                + "     |     Total Points: " + totalPoints
-                + "     |     Tiles Placed: " + tilesPlaced
-                + "     |     Games Played: " + gamesPlayed
-                + "</center></html>"
-            );
-            usernameField.setEnabled(false);
-            loginButton.setEnabled(false);
-            JOptionPane.showMessageDialog(
-                menuFrame,
-                "Welcome to Tilecraft, " + playerName + "!"
-            );
-        } else {
-            JOptionPane.showMessageDialog(
-                menuFrame,
-                response.replace("ERROR:", "")
-            );
-        }
-    } catch (IOException | NumberFormatException ex) {
-        JOptionPane.showMessageDialog(
-            menuFrame,
-            "Login failed: " + ex.getMessage()
-        );
-    }
-});
-        createButton.addActionListener(e -> {
-            selectedChoice[0] = 0;
-            menuFrame.dispose();
-        });
+            SwingUtilities.invokeAndWait(() -> {
+                JFrame menuFrame = new JFrame("Tilecraft Multiplayer");
+                menuFrameRef[0] = menuFrame;
 
-        joinButton.addActionListener(e -> {
-        selectedChoice[0] = 1;
-        menuFrame.dispose();
-        });
+                JLabel statsLabel = new JLabel("Log in to Create or Join a Room", SwingConstants.CENTER);
+                statsLabel.setForeground(Color.WHITE);
+                statsLabel.setFont(new Font("SansSerif", Font.BOLD, 16));
 
-        gbc.gridy = 0;
-        backgroundPanel.add(createButton, gbc);
+                BackgroundPanel backgroundPanel = new BackgroundPanel("background.png");
+                backgroundPanel.setLayout(new GridBagLayout());
 
-        gbc.gridy = 1;
-        backgroundPanel.add(joinButton, gbc);
+                JTextField usernameField = new JTextField(15);
+                usernameField.setFont(new Font("SansSerif", Font.PLAIN, 16));
+                usernameField.setPreferredSize(new Dimension(200, 42));
 
-        menuFrame.setLayout(new BorderLayout());
-        menuFrame.add(backgroundPanel, BorderLayout.CENTER);
-        JPanel statsPanel = new JPanel(new BorderLayout());
-        statsPanel.setOpaque(false);
-        statsPanel.setBorder(
-        BorderFactory.createEmptyBorder(10, 10, 15, 10)
-        );
-        statsPanel.add(statsLabel, BorderLayout.CENTER);
-        menuFrame.add(statsPanel, BorderLayout.SOUTH);
-        menuFrame.setSize(900, 650);
-        menuFrame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        menuFrame.setLocationRelativeTo(null);
-        menuFrame.setResizable(false);
-        menuFrame.setVisible(true);
+                JButton loginButton = new JButton("Login");
+                loginButton.setFont(new Font("SansSerif", Font.BOLD, 18));
+                loginButton.setPreferredSize(new Dimension(200, 42));
 
-        while (menuFrame.isDisplayable() && selectedChoice[0] == -1) {
-            try {
+                JButton createButton = new JButton("Create Room");
+                createButton.setFont(new Font("SansSerif", Font.BOLD, 20));
+                createButton.setPreferredSize(new Dimension(200, 42));
+                createButton.setEnabled(false);
+
+                JButton joinButton = new JButton("Join Room");
+                joinButton.setFont(new Font("SansSerif", Font.BOLD, 20));
+                joinButton.setPreferredSize(new Dimension(200, 42));
+                joinButton.setEnabled(false);
+
+                JPanel loginPanel = new JPanel(new GridLayout(2, 1, 0, 12));
+                loginPanel.setOpaque(false);
+                loginPanel.setPreferredSize(new Dimension(240, 100));
+                loginPanel.add(usernameField);
+                loginPanel.add(loginButton);
+
+                JPanel roomPanel = new JPanel(new GridLayout(2, 1, 0, 12));
+                roomPanel.setOpaque(false);
+                roomPanel.setPreferredSize(new Dimension(240, 100));
+                roomPanel.add(createButton);
+                roomPanel.add(joinButton);
+
+                GridBagConstraints gbc = new GridBagConstraints();
+                gbc.gridy = 0;
+                gbc.insets = new Insets(0, 40, 0, 40);
+                gbc.anchor = GridBagConstraints.CENTER;
+
+                gbc.gridx = 0;
+                backgroundPanel.add(loginPanel, gbc);
+
+                gbc.gridx = 1;
+                backgroundPanel.add(roomPanel, gbc);
+
+                Runnable performLogin = () -> {
+                    String username = usernameField.getText().trim();
+                    if (!username.matches("[a-zA-Z0-9_]{3,20}")) {
+                        JOptionPane.showMessageDialog(
+                            menuFrame,
+                            "Username must be 3-20 characters.\n"
+                            + "Use letters, numbers, and underscores only."
+                        );
+                        return;
+                    }
+
+                    out.println("LOGIN:" + username);
+
+                    try {
+                        String response = in.readLine();
+                        if (response == null) {
+                            JOptionPane.showMessageDialog(menuFrame, "Connection lost.");
+                            return;
+                        }
+                        if (response.startsWith("WELCOME:")) {
+                            String[] stats = response.substring(8).split("\\|");
+                            String playerName = stats[0];
+                            loggedInUsername[0] = playerName;
+                            double totalPoints = Double.parseDouble(stats[1]);
+                            int tilesPlaced = Integer.parseInt(stats[2]);
+                            int gamesPlayed = Integer.parseInt(stats[3]);
+
+                            statsLabel.setText(
+                                "<html><center>"
+                                + "Player: " + playerName
+                                + " &nbsp;&nbsp;|&nbsp;&nbsp; Total Points: " + totalPoints
+                                + " &nbsp;&nbsp;|&nbsp;&nbsp; Tiles Placed: " + tilesPlaced
+                                + " &nbsp;&nbsp;|&nbsp;&nbsp; Games Played: " + gamesPlayed
+                                + "</center></html>"
+                            );
+                            usernameField.setEnabled(false);
+                            loginButton.setEnabled(false);
+                            createButton.setEnabled(true);
+                            joinButton.setEnabled(true);
+
+                            JOptionPane.showMessageDialog(
+                                menuFrame,
+                                "Welcome to Tilecraft, " + playerName + "!"
+                            );
+                        } else {
+                            JOptionPane.showMessageDialog(
+                                menuFrame,
+                                response.replace("ERROR:", "")
+                            );
+                        }
+                    } catch (IOException | NumberFormatException ex) {
+                        JOptionPane.showMessageDialog(
+                            menuFrame,
+                            "Login failed: " + ex.getMessage()
+                        );
+                    }
+                };
+
+                loginButton.addActionListener(e -> performLogin.run());
+                usernameField.addActionListener(e -> performLogin.run());
+
+                createButton.addActionListener(e -> {
+                    selectedChoice[0] = 0;
+                    menuFrame.dispose();
+                });
+
+                joinButton.addActionListener(e -> {
+                    selectedChoice[0] = 1;
+                    menuFrame.dispose();
+                });
+
+                JPanel statsPanel = new JPanel(new BorderLayout());
+                statsPanel.setBackground(new Color(30, 30, 30));
+                statsPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 15, 10));
+                statsPanel.add(statsLabel, BorderLayout.CENTER);
+
+                menuFrame.setLayout(new BorderLayout());
+                menuFrame.add(backgroundPanel, BorderLayout.CENTER);
+                menuFrame.add(statsPanel, BorderLayout.SOUTH);
+                menuFrame.setSize(900, 650);
+                menuFrame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+                menuFrame.setLocationRelativeTo(null);
+                menuFrame.setResizable(false);
+                menuFrame.setVisible(true);
+            });
+
+            while (menuFrameRef[0].isDisplayable() && selectedChoice[0] == -1) {
                 Thread.sleep(100);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+            }
+
+            int choice = selectedChoice[0];
+            if (choice == -1) {
                 return;
             }
-        }
-
-        int choice = selectedChoice[0];
-
-        if (choice == -1) {
-            return;
-        }
 
             String roomCode = "";
             boolean isHost = false;
@@ -289,7 +279,6 @@ private static class BackgroundPanel extends JPanel {
                     JOptionPane.showMessageDialog(null, "Could not create room.");
                     return;
                 }
-
                 roomCode = response.substring(5).trim().toUpperCase();
 
             } else if (choice == 1) {
@@ -300,49 +289,66 @@ private static class BackgroundPanel extends JPanel {
                     JOptionPane.showMessageDialog(null, "Could not join a room.");
                     return;
                 }
+
                 final String[] enteredCode = {null};
+                final JFrame[] codeFrameRef = new JFrame[1];
 
-            JFrame codeFrame = new JFrame("Join Room");
-            BackgroundPanel codePanel = new BackgroundPanel("background.png");
+                SwingUtilities.invokeAndWait(() -> {
+                    JFrame codeFrame = new JFrame("Join Room");
+                    codeFrameRef[0] = codeFrame;
 
-            codePanel.setLayout(new GridBagLayout());
+                    BackgroundPanel codePanel = new BackgroundPanel("background.png");
+                    codePanel.setLayout(new GridBagLayout());
 
-            JTextField codeField = new JTextField("Join a Room", 12);
-            codeField.setHorizontalAlignment(JTextField.CENTER);
-            codeField.setFont(new Font("SansSerif", Font.BOLD, 20));
+                    JLabel promptLabel = new JLabel("Enter Room Code:");
+                    promptLabel.setFont(new Font("SansSerif", Font.BOLD, 22));
+                    promptLabel.setForeground(Color.WHITE);
 
-            JButton joinRoomButton = new JButton("JOIN");
+                    JTextField codeField = new JTextField(12);
+                    codeField.setHorizontalAlignment(JTextField.CENTER);
+                    codeField.setFont(new Font("SansSerif", Font.BOLD, 20));
 
-            joinRoomButton.addActionListener(e -> {
-            enteredCode[0] = codeField.getText().trim().toUpperCase();
-            codeFrame.dispose();
-            });
+                    JButton joinRoomButton = new JButton("JOIN");
+                    joinRoomButton.setFont(new Font("SansSerif", Font.BOLD, 18));
 
-            GridBagConstraints joinScreen = new GridBagConstraints();
-            joinScreen.gridx = 0;
-            joinScreen.insets = new Insets(10, 0, 10, 0);
+                    Runnable submitCode = () -> {
+                        enteredCode[0] = codeField.getText().trim().toUpperCase();
+                        codeFrame.dispose();
+                    };
 
-            joinScreen.gridy = 1;
-            codePanel.add(codeField, joinScreen);
+                    joinRoomButton.addActionListener(e -> submitCode.run());
+                    codeField.addActionListener(e -> submitCode.run());
 
-            joinScreen.gridy = 2;
-            codePanel.add(joinRoomButton, joinScreen);
+                    GridBagConstraints joinScreen = new GridBagConstraints();
+                    joinScreen.gridx = 0;
+                    joinScreen.insets = new Insets(10, 0, 10, 0);
 
-            codeFrame.setContentPane(codePanel);
-            codeFrame.setSize(900, 650);
-            codeFrame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-            codeFrame.setLocationRelativeTo(null);
-            codeFrame.setResizable(false);
-            codeFrame.setVisible(true);
+                    joinScreen.gridy = 0;
+                    codePanel.add(promptLabel, joinScreen);
 
-            while (codeFrame.isDisplayable() && enteredCode[0] == null) {
-                Thread.sleep(100);
-            }
-            String code = enteredCode[0];
+                    joinScreen.gridy = 1;
+                    codePanel.add(codeField, joinScreen);
 
-            if (code == null || code.isEmpty()) {
-                return;
-            }
+                    joinScreen.gridy = 2;
+                    codePanel.add(joinRoomButton, joinScreen);
+
+                    codeFrame.setContentPane(codePanel);
+                    codeFrame.setSize(900, 650);
+                    codeFrame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+                    codeFrame.setLocationRelativeTo(null);
+                    codeFrame.setResizable(false);
+                    codeFrame.setVisible(true);
+                    codeField.requestFocusInWindow();
+                });
+
+                while (codeFrameRef[0].isDisplayable() && enteredCode[0] == null) {
+                    Thread.sleep(100);
+                }
+
+                String code = enteredCode[0];
+                if (code == null || code.isEmpty()) {
+                    return;
+                }
 
                 roomCode = code.trim().toUpperCase();
                 out.println(roomCode);
@@ -355,7 +361,6 @@ private static class BackgroundPanel extends JPanel {
                     );
                     return;
                 }
-
                 initialCount = Integer.parseInt(response.substring(7).trim());
             } else {
                 return;
@@ -365,57 +370,76 @@ private static class BackgroundPanel extends JPanel {
             final boolean finalIsHost = isHost;
             final int startCount = initialCount;
 
-            JFrame lobbyFrame = new JFrame(isHost ? "Host Lobby - Room " + finalCode : "Lobby - Room " + finalCode);
-            lobbyFrame.setSize(900, 650);
-            lobbyFrame.setResizable(false);
-            BackgroundPanel lobbyBackground = new BackgroundPanel("background.png");
-            lobbyBackground.setLayout(new BorderLayout(10, 10));
-            lobbyFrame.setContentPane(lobbyBackground);
+            JFrame lobbyFrame = new JFrame(
+                isHost ? "Host Lobby - Room " + finalCode : "Lobby - Room " + finalCode
+            );
             JLabel statusLabel = new JLabel("Players in room: " + startCount + " / 4", SwingConstants.CENTER);
             JTextArea logArea = new JTextArea(6, 28);
             JButton startButton = new JButton("Start Game");
+
             SwingUtilities.invokeAndWait(() -> {
                 lobbyFrame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-                lobbyFrame.setLayout(new BorderLayout(10, 10));
+                lobbyFrame.setSize(900, 650);
+                lobbyFrame.setResizable(false);
+
+                BackgroundPanel lobbyBackground = new BackgroundPanel("background.png");
+                lobbyBackground.setLayout(new BorderLayout(10, 10));
+                lobbyFrame.setContentPane(lobbyBackground);
+
                 JPanel topPanel = new JPanel(new GridLayout(2, 1, 8, 8));
                 topPanel.setOpaque(false);
-                topPanel.setBorder(BorderFactory.createEmptyBorder(315, 15, 5, 15));
+                topPanel.setBorder(BorderFactory.createEmptyBorder(260, 15, 5, 15));
+
                 JLabel codeLabel = new JLabel("Room Code: " + finalCode, SwingConstants.CENTER);
-                codeLabel.setFont(new Font("SansSerif", Font.BOLD, 20));
+                codeLabel.setFont(new Font("SansSerif", Font.BOLD, 24));
                 codeLabel.setForeground(Color.WHITE);
-                codeLabel.setOpaque(false);
-                statusLabel.setFont(new Font("SansSerif", Font.PLAIN, 14));
+
+                statusLabel.setFont(new Font("SansSerif", Font.BOLD, 16));
                 statusLabel.setForeground(Color.WHITE);
-                statusLabel.setOpaque(false);
+
                 topPanel.add(codeLabel);
                 topPanel.add(statusLabel);
-                lobbyFrame.add(topPanel, BorderLayout.NORTH);
+                lobbyBackground.add(topPanel, BorderLayout.NORTH);
+
+                logArea.setEditable(false);
+                logArea.setOpaque(false);
+                logArea.setFont(new Font("SansSerif", Font.PLAIN, 14));
+                logArea.setForeground(Color.WHITE);
+                if (finalIsHost) {
+                    logArea.append("You created the room as " + loggedInUsername[0] + " (Player 1).\n");
+                    logArea.append("Start now (1-4 players) or wait for others to join.\n");
+                } else {
+                    logArea.append("Joined room as " + loggedInUsername[0] + " (Player " + startCount + ")!\n");
+                    logArea.append("Waiting for the host to start the game...\n");
+                }
+
                 JScrollPane scroll = new JScrollPane(logArea);
                 scroll.setOpaque(false);
                 scroll.getViewport().setOpaque(false);
-                scroll.setBorder(null);
-                logArea.setOpaque(false);
-                logArea.setBackground(new Color(0, 0, 0, 0));
-                logArea.setForeground(Color.WHITE);
-                lobbyFrame.add(scroll, BorderLayout.CENTER);
+                scroll.setBorder(BorderFactory.createEmptyBorder(0, 120, 5, 120));
+                lobbyBackground.add(scroll, BorderLayout.CENTER);
 
                 if (finalIsHost) {
                     JPanel bottomPanel = new JPanel(new FlowLayout(FlowLayout.CENTER));
                     bottomPanel.setOpaque(false);
-                    bottomPanel.setBorder(BorderFactory.createEmptyBorder(0, 15, 12, 15));
-                    startButton.setFont(new Font("SansSerif", Font.BOLD, 14));
+                    bottomPanel.setBorder(BorderFactory.createEmptyBorder(0, 15, 20, 15));
+                    startButton.setFont(new Font("SansSerif", Font.BOLD, 16));
                     startButton.addActionListener(e -> {
                         startButton.setEnabled(false);
                         out.println("HOST_START");
                     });
                     bottomPanel.add(startButton);
-                    lobbyFrame.add(bottomPanel, BorderLayout.SOUTH);
+                    lobbyBackground.add(bottomPanel, BorderLayout.SOUTH);
                 }
+
                 lobbyFrame.setLocationRelativeTo(null);
                 lobbyFrame.setVisible(true);
             });
 
             int finalPlayerCount = startCount;
+            int localPlayerIndex = startCount - 1;
+            List<String> playerNames = Collections.singletonList(loggedInUsername[0]);
+
             String line;
             while ((line = in.readLine()) != null) {
                 if (line.startsWith("PLAYER_JOINED:")) {
@@ -425,7 +449,12 @@ private static class BackgroundPanel extends JPanel {
                         logArea.append("Player " + count + " joined the server! (" + count + "/4)\n");
                     });
                 } else if (line.startsWith("START:")) {
-                    finalPlayerCount = Integer.parseInt(line.substring(6).trim());
+                    String[] parts = line.split(":", 4);
+                    finalPlayerCount = Integer.parseInt(parts[1].trim());
+                    if (parts.length >= 4) {
+                        localPlayerIndex = Integer.parseInt(parts[2].trim());
+                        playerNames = Arrays.asList(parts[3].split(","));
+                    }
                     break;
                 }
             }
@@ -436,29 +465,36 @@ private static class BackgroundPanel extends JPanel {
             TileGenerator.setNetworkSender(out::println);
 
             final int gamePlayers = finalPlayerCount;
+            final int myIndex = localPlayerIndex;
+            final List<String> finalNames = playerNames;
             final Tilecraft[] gameWindow = new Tilecraft[1];
+
             SwingUtilities.invokeAndWait(() -> {
-                gameWindow[0] = new Tilecraft(gamePlayers, loggedInUsername[0]);
+                gameWindow[0] = new Tilecraft(gamePlayers, myIndex, finalNames, true);
                 gameWindow[0].setVisible(true);
             });
 
             try {
-                File htmlFile = new File(
-                    System.getProperty("user.dir"), "index.html"
-                );
-
+                File htmlFile = new File(System.getProperty("user.dir"), "index.html");
                 if (htmlFile.exists() && Desktop.isDesktopSupported()) {
                     Desktop.getDesktop().browse(htmlFile.toURI());
                 }
-            } catch (Exception ignored) {
-            }
+            } catch (Exception ignored) {}
 
-            String message;
-            while ((message = in.readLine()) != null) {
-                final String msg = message;
+            try {
+                String message;
+                while ((message = in.readLine()) != null) {
+                    final String msg = message;
+                    SwingUtilities.invokeLater(() -> {
+                        if (gameWindow[0] != null) {
+                            gameWindow[0].handleNetworkMessage(msg);
+                        }
+                    });
+                }
+            } finally {
                 SwingUtilities.invokeLater(() -> {
                     if (gameWindow[0] != null) {
-                        gameWindow[0].handleNetworkMessage(msg);
+                        gameWindow[0].disconnectChat();
                     }
                 });
             }

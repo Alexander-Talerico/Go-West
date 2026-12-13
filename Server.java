@@ -1,5 +1,6 @@
 import java.io.*;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import javax.swing.*;
 import java.awt.*;
@@ -9,10 +10,11 @@ public class Server {
     private static final int PORT = 5000;
     private static final int DISCOVERY_PORT = 5001;
     private static final int MAX_PLAYERS = 4;
+    private static final int MAX_CHAT_LENGTH = 300;
     private static final String DISCOVERY_REQUEST = "TILECRAFT_DISCOVER";
     private static final String DISCOVERY_RESPONSE = "TILECRAFT_SERVER:";
     private static final Map<String, Room> rooms = new HashMap<>();
-    
+
     private static ServerSocket serverSocket;
     private static volatile boolean running = true;
 
@@ -25,9 +27,7 @@ public class Server {
                 System.out.println("LAN discovery running on UDP port " + DISCOVERY_PORT);
 
                 while (running) {
-                    DatagramPacket request = new DatagramPacket(
-                        buffer, buffer.length
-                    );
+                    DatagramPacket request = new DatagramPacket(buffer, buffer.length);
 
                     try {
                         socket.receive(request);
@@ -38,12 +38,13 @@ public class Server {
                     String message = new String(
                         request.getData(),
                         0,
-                        request.getLength()
+                        request.getLength(),
+                        StandardCharsets.UTF_8
                     );
 
                     if (DISCOVERY_REQUEST.equals(message.trim())) {
                         String response = DISCOVERY_RESPONSE + PORT;
-                        byte[] responseData = response.getBytes();
+                        byte[] responseData = response.getBytes(StandardCharsets.UTF_8);
 
                         DatagramPacket reply = new DatagramPacket(
                             responseData,
@@ -69,11 +70,51 @@ public class Server {
 
     private static class Room {
         final java.util.List<PrintWriter> clients = new ArrayList<>();
+        final Map<PrintWriter, String> usernames = new HashMap<>();
+        final Map<PrintWriter, Integer> playerNumbers = new HashMap<>();
         boolean started = false;
 
-        synchronized int addClient(PrintWriter out) {
+        synchronized int addClient(PrintWriter out, String username) {
             clients.add(out);
+            usernames.put(out, username);
             return clients.size();
+        }
+
+        synchronized void removeClient(PrintWriter out) {
+            clients.remove(out);
+            usernames.remove(out);
+            playerNumbers.remove(out);
+        }
+
+        synchronized void startGame() {
+            if (started || clients.isEmpty()) return;
+
+            java.util.List<String> orderedNames = new ArrayList<>();
+            for (int i = 0; i < clients.size(); i++) {
+                PrintWriter client = clients.get(i);
+                playerNumbers.put(client, i + 1);
+                orderedNames.add(usernames.getOrDefault(client, "Player " + (i + 1)));
+            }
+
+            started = true;
+            String joinedNames = String.join(",", orderedNames);
+            int totalPlayers = clients.size();
+
+            // Send each client: START:<totalPlayers>:<yourPlayerIndex>:<name1>,<name2>,...
+            for (int i = 0; i < totalPlayers; i++) {
+                clients.get(i).println("START:" + totalPlayers + ":" + i + ":" + joinedNames);
+            }
+
+            System.out.println("Game started with " + totalPlayers + " player(s)!");
+        }
+
+        synchronized void broadcastChat(String message, PrintWriter sender) {
+            Integer playerNumber = playerNumbers.get(sender);
+            String text = message.strip();
+            if (playerNumber != null && !text.isEmpty() && text.length() <= MAX_CHAT_LENGTH) {
+                // Echo to sender too so every client sees the same server-ordered message
+                broadcastToAll("CHAT:" + playerNumber + ":" + text);
+            }
         }
 
         synchronized void broadcastToAll(String message) {
@@ -93,6 +134,7 @@ public class Server {
 
     public static void main(String[] args) {
         Database.initialize();
+
         SwingUtilities.invokeLater(() -> {
             JFrame frame = new JFrame("Tilecraft Server");
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -141,7 +183,6 @@ public class Server {
                 try {
                     Socket socket = serverSocket.accept();
                     System.out.println("Player connected!");
-
                     new Thread(() -> handleClient(socket)).start();
                 } catch (IOException e) {
                     if (!running) break;
@@ -152,90 +193,60 @@ public class Server {
             e.printStackTrace();
         }
     }
-private static void savePlayerStats(
-        String username,
-        double points,
-        int tilesPlaced) {
 
-    try {
-        PlayerStats current = Database.login(username);
-
-        Database.updateStats(
-            username,
-            current.getTotalPoints() + points,
-            current.getTilesPlaced() + tilesPlaced,
-            current.getGamesPlayed() + 1
-        );
-
-        System.out.println(
-            "Statistics saved for " + username
-        );
-
-    } catch (Exception e) {
-        System.out.println(
-            "Could not save statistics for " + username
-        );
-        e.printStackTrace();
-    }
-}
     private static void handleClient(Socket socket) {
         Room currentRoom = null;
         PrintWriter out = null;
 
         try {
             BufferedReader in = new BufferedReader(
-                new InputStreamReader(socket.getInputStream()));
-
+                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
             out = new PrintWriter(
-                socket.getOutputStream(), true);
+                socket.getOutputStream(), true, StandardCharsets.UTF_8);
 
             out.println("LOGIN");
 
-String loginRequest = in.readLine();
+            PlayerStats player = null;
+            while (player == null) {
+                String loginRequest = in.readLine();
+                if (loginRequest == null) {
+                    return;
+                }
+                if (!loginRequest.startsWith("LOGIN:")) {
+                    out.println("ERROR:Please log in first.");
+                    continue;
+                }
 
-if (loginRequest == null ||
-    !loginRequest.startsWith("LOGIN:")) {
+                String username = loginRequest.substring(6).trim();
+                try {
+                    player = Database.login(username);
+                } catch (IllegalArgumentException e) {
+                    out.println("ERROR:" + e.getMessage());
+                } catch (Exception e) {
+                    System.out.println("PLAYER LOGIN FAILED!");
+                    e.printStackTrace();
+                    out.println("ERROR:" + e.getMessage());
+                }
+            }
 
-    out.println("ERROR:Invalid login request.");
-    return;
-}
+            out.println(
+                "WELCOME:" + player.getUsername()
+                + "|" + player.getTotalPoints()
+                + "|" + player.getTilesPlaced()
+                + "|" + player.getGamesPlayed()
+            );
 
-String username = loginRequest.substring(6).trim();
-PlayerStats player;
+            System.out.println(player.getUsername() + " logged into Tilecraft.");
 
-try {
-    player = Database.login(username);
-
-} catch (IllegalArgumentException e) {
-    out.println("ERROR:" + e.getMessage());
-    return;
-
-} catch (Exception e) {
-     System.out.println("PLAYER LOGIN FAILED!");
-    e.printStackTrace();
-
-    out.println("ERROR:" + e.getMessage());
-    return;
-}
-
-out.println("WELCOME:" + player.getUsername()
-+ "|"+ player.getTotalPoints()+"|"+player.getTilesPlaced()+"|"+player.getGamesPlayed()
-);
-
-System.out.println(
-    player.getUsername() + " logged into Tilecraft."
-);
-
-String action = in.readLine();
-
-if (action == null) {
-    return;
-}
+            String action = in.readLine();
+            if (action == null) {
+                return;
+            }
 
             if (action.equals("CREATE")) {
                 String code = generateRoomCode();
                 currentRoom = new Room();
-                currentRoom.addClient(out);
+                currentRoom.addClient(out, player.getUsername());
 
                 synchronized (rooms) {
                     rooms.put(code, currentRoom);
@@ -257,7 +268,7 @@ if (action == null) {
                     Room room = rooms.get(code.trim().toUpperCase());
                     if (room != null && !room.started && room.clients.size() < MAX_PLAYERS) {
                         currentRoom = room;
-                        newCount = currentRoom.addClient(out);
+                        newCount = currentRoom.addClient(out, player.getUsername());
                     }
                 }
 
@@ -269,7 +280,7 @@ if (action == null) {
                 out.println("JOINED:" + newCount);
                 currentRoom.broadcastToAll("PLAYER_JOINED:" + newCount);
 
-                System.out.println("Player " + newCount + " joined room: " + code);
+                System.out.println(player.getUsername() + " (Player " + newCount + ") joined room: " + code);
             } else {
                 return;
             }
@@ -277,39 +288,30 @@ if (action == null) {
             String line;
             while ((line = in.readLine()) != null) {
                 if (line.equals("HOST_START")) {
-                    synchronized (currentRoom) {
-                        if (!currentRoom.started) {
-                            currentRoom.started = true;
-                            int totalPlayers = currentRoom.clients.size();
-                            currentRoom.broadcastToAll("START:" + totalPlayers);
-                            System.out.println("Game started with " + totalPlayers + " player(s)!");
+                    currentRoom.startGame();
+                } else if (line.startsWith("CHAT:")) {
+                    currentRoom.broadcastChat(line.substring(5), out);
+                } else if (line.startsWith("SAVE_STATS:")) {
+                    String[] stats = line.substring(11).split("\\|");
+                    if (stats.length == 3) {
+                        try {
+                            double points = Double.parseDouble(stats[0]);
+                            int tilesPlaced = Integer.parseInt(stats[1]);
+                            int gamesPlayed = Integer.parseInt(stats[2]);
+                            Database.addGameStats(
+                                player.getUsername(),
+                                points,
+                                tilesPlaced,
+                                gamesPlayed
+                            );
+                            out.println("STATS_SAVED");
+                            System.out.println("Stats saved for " + player.getUsername());
+                        } catch (Exception e) {
+                            out.println("ERROR:Could not save statistics.");
+                            e.printStackTrace();
                         }
                     }
-                } else if (line.startsWith("SAVE_STATS:")) {
-
-            String[] stats = line.substring(11).split("\\|");
-
-            if (stats.length == 3) {
-                try {
-                    double points = Double.parseDouble(stats[0]);
-                    int tilesPlaced = Integer.parseInt(stats[1]);
-                    int gamesPlayed = Integer.parseInt(stats[2]);
-                    Database.addGameStats(
-                        player.getUsername(),
-                        points,
-                        tilesPlaced,
-                        gamesPlayed
-                    );
-
-                    out.println("STATS_SAVED");
-                    System.out.println("Stats saved for " + player.getUsername());
-
-                } catch (Exception e) {
-                out.println("ERROR:Could not save statistics.");
-                e.printStackTrace();
-                }
-            }
-        }else {
+                } else {
                     currentRoom.broadcastExcept(line, out);
                 }
             }
@@ -317,14 +319,11 @@ if (action == null) {
             System.out.println("Player disconnected.");
         } finally {
             if (currentRoom != null && out != null) {
-                synchronized (currentRoom) {
-                    currentRoom.clients.remove(out);
-                }
+                currentRoom.removeClient(out);
             }
             try {
                 socket.close();
-            } catch (IOException ignored) {
-            }
+            } catch (IOException ignored) {}
         }
     }
 
@@ -337,8 +336,7 @@ if (action == null) {
             do {
                 code.setLength(0);
                 for (int i = 0; i < 6; i++) {
-                    code.append(chars.charAt(
-                        random.nextInt(chars.length())));
+                    code.append(chars.charAt(random.nextInt(chars.length())));
                 }
             } while (rooms.containsKey(code.toString()));
         }

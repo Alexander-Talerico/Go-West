@@ -12,46 +12,52 @@ public class GameState {
     public static final int MAX_TURNS = 100;
 
     private final List<Player> players = new ArrayList<>();
+    private final int[] tilesPlacedByPlayer;
+
     private int currentPlayerIndex = 0;
     private int turnCount = 1;
     private Tile currentTile;
-    private int tilesPlaced = 0;
+
     private boolean tilePlacedThisTurn = false;
     private boolean claimedThisTurn = false;
     private boolean gameOver = false;
-    private final int[] tilesPlacedByPlayer;
 
     public GameState(int numberOfPlayers) {
-    this(numberOfPlayers, "Guest");
+        this(numberOfPlayers, (List<String>) null);
     }
 
-public GameState(int numberOfPlayers, String username) {
-    if (numberOfPlayers < 1) {
-        throw new IllegalArgumentException("Must have at least 1 player.");
+    public GameState(int numberOfPlayers, String username) {
+        this(numberOfPlayers, Collections.singletonList(username));
     }
 
-    tilesPlacedByPlayer = new int[numberOfPlayers];
+    public GameState(int numberOfPlayers, List<String> playerNames) {
+        if (numberOfPlayers < 1) {
+            throw new IllegalArgumentException("Must have at least 1 player.");
+        }
 
-    Color[] defaultColors = {
-        new Color(30, 90, 180),//player 1
-        new Color(190, 40, 40),//player 2
-        new Color(30, 140, 40),//player 3
-        new Color(180, 120, 20),//player 4
-    };
+        this.tilesPlacedByPlayer = new int[numberOfPlayers];
 
-    for (int i = 0; i < numberOfPlayers; i++) {
-        Color color = defaultColors[i % defaultColors.length];
+        Color[] defaultColors = {
+            new Color(30, 90, 180),   // Player 1 (Blue)
+            new Color(190, 40, 40),   // Player 2 (Red)
+            new Color(30, 140, 40),   // Player 3 (Green)
+            new Color(180, 120, 20),  // Player 4 (Gold)
+        };
 
-        String name = (i == 0)
-            ? (username == null || username.trim().isEmpty()
-                ? "Guest" : username.trim())
-            : "Player " + (i + 1);
+        for (int i = 0; i < numberOfPlayers; i++) {
+            Color color = defaultColors[i % defaultColors.length];
+            String candidate = (playerNames != null && i < playerNames.size())
+                ? playerNames.get(i)
+                : null;
+            String name = (candidate != null && !candidate.trim().isEmpty())
+                ? candidate.trim()
+                : "Player " + (i + 1);
 
-        players.add(new Player(i + 1, name, color));
+            players.add(new Player(i + 1, name, color));
+        }
+
+        drawNewTile();
     }
-
-    drawNewTile();
-}
 
     public void drawNewTile() {
         if (!gameOver) {
@@ -62,11 +68,11 @@ public GameState(int numberOfPlayers, String username) {
     }
 
     public void markTilePlaced() {
-         if (!tilePlacedThisTurn) {
-        tilesPlacedByPlayer[currentPlayerIndex]++;
-        this.tilePlacedThisTurn = true;
-        this.currentTile = null;
-    }
+        if (!tilePlacedThisTurn) {
+            tilesPlacedByPlayer[currentPlayerIndex]++;
+            this.tilePlacedThisTurn = true;
+            this.currentTile = null;
+        }
     }
 
     public boolean isTilePlacedThisTurn() {
@@ -124,7 +130,11 @@ public GameState(int numberOfPlayers, String username) {
     public List<Player> getPlayers() {
         return Collections.unmodifiableList(players);
     }
+
     public int getTilesPlaced(int playerIndex) {
-    return tilesPlacedByPlayer[playerIndex];
-}
+        if (playerIndex < 0 || playerIndex >= tilesPlacedByPlayer.length) {
+            return 0;
+        }
+        return tilesPlacedByPlayer[playerIndex];
+    }
 }

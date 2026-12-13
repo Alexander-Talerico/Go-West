@@ -21,6 +21,7 @@ public class Tilecraft extends JFrame {
     private final GameState gameState;
     private final Grid boardGrid;
     private final Scoreboard scoreboard;
+    private final ChatPanel chatPanel;
     private final TileCanvas previewCanvas = new TileCanvas();
     private final JLabel headerLabel = new JLabel("", SwingConstants.CENTER);
     private final JPanel flagBoxPanel = new JPanel();
@@ -31,21 +32,37 @@ public class Tilecraft extends JFrame {
     private final JButton btnEndTurn = new JButton("End Turn");
 
     private final Set<String> claimedFeatureNodes = new HashSet<>();
-    private final String username;
+    private final int localPlayerIndex;
+    private final boolean online;
+    private boolean statsSaved = false;
 
     public Tilecraft() {
-        this(DEFAULT_PLAYER_COUNT,"Guest");
+        this(DEFAULT_PLAYER_COUNT);
     }
+
     public Tilecraft(int playerCount) {
-    this(playerCount, "Guest");
+        this(playerCount, false);
     }
-    public Tilecraft(int playerCount,String username) {
-        this.username=username;
+
+    public Tilecraft(int playerCount, String username) {
+        this(playerCount, 0, Collections.singletonList(username), false);
+    }
+
+    public Tilecraft(int playerCount, boolean online) {
+        this(playerCount, 0, null, online);
+    }
+
+    public Tilecraft(int playerCount, int localPlayerIndex, List<String> playerNames, boolean online) {
+        this.localPlayerIndex = localPlayerIndex;
+        this.online = online;
+
         this.boardGrid = new Grid();
         TileGenerator.setGrid(boardGrid);
 
-        this.gameState = new GameState(playerCount,this.username);
+        this.gameState = new GameState(playerCount, playerNames);
         this.scoreboard = new Scoreboard(gameState.getPlayers());
+        this.chatPanel = new ChatPanel(online, message ->
+            TileGenerator.sendNetworkMessage("CHAT:" + message));
 
         TileGenerator.setCanPlaceCheck(() -> !gameState.isGameOver() && !gameState.isTilePlacedThisTurn());
 
@@ -65,19 +82,33 @@ public class Tilecraft extends JFrame {
         gridWrapper.setBackground(new Color(210, 210, 210));
         gridWrapper.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
-        JPanel boardHolder = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        boardHolder.setOpaque(false);
-        boardHolder.add(boardGrid);
+        JButton toggleSidebar = new JButton("Minimize");
+        JPanel sidebarContents = new JPanel(new BorderLayout(0, 8));
+        sidebarContents.add(scoreboard, BorderLayout.NORTH);
+        sidebarContents.add(chatPanel, BorderLayout.CENTER);
 
-        gridWrapper.add(boardHolder, BorderLayout.CENTER);
-        gridWrapper.add(scoreboard, BorderLayout.EAST);
+        JPanel sidebar = new JPanel(new BorderLayout(0, 8));
+        sidebar.setOpaque(false);
+        sidebar.add(toggleSidebar, BorderLayout.NORTH);
+        sidebar.add(sidebarContents, BorderLayout.CENTER);
+
+        toggleSidebar.addActionListener(e -> {
+            boolean expand = !sidebarContents.isVisible();
+            sidebarContents.setVisible(expand);
+            toggleSidebar.setText(expand ? "Minimize" : "Expand");
+            gridWrapper.revalidate();
+            gridWrapper.repaint();
+        });
+
+        gridWrapper.add(boardGrid, BorderLayout.CENTER);
+        gridWrapper.add(sidebar, BorderLayout.EAST);
         add(gridWrapper, BorderLayout.CENTER);
 
         JPanel bottomPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 20, 8));
         bottomPanel.setBackground(new Color(240, 240, 240));
         bottomPanel.setBorder(BorderFactory.createEmptyBorder(4, 10, 10, 10));
 
-        previewCanvas.setPreferredSize(new Dimension(220, 220));
+        previewCanvas.setPreferredSize(new Dimension(180, 180));
 
         flagBoxPanel.setPreferredSize(new Dimension(playerCount * 45 + 20, 90));
         flagBoxPanel.setBackground(new Color(250, 250, 250));
@@ -128,14 +159,15 @@ public class Tilecraft extends JFrame {
 
         updateUIState();
         pack();
+        Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        setSize(Math.min(getWidth(), screen.width), Math.min(getHeight(), screen.height));
         setLocationRelativeTo(null);
-        setResizable(false);
     }
 
     private void checkAndAnnounceGameOver() {
         if (gameState.isGameOver()) {
             Player winner = null;
-            double bestScore = Double.MIN_VALUE;
+            double bestScore = -Double.MAX_VALUE;
             for (Player p : gameState.getPlayers()) {
                 if (p.getScore() > bestScore) {
                     bestScore = p.getScore();
@@ -146,23 +178,42 @@ public class Tilecraft extends JFrame {
                 ? String.format("Winner: %s with %.2f points!", winner.getName(), bestScore)
                 : "Game Over!";
             JOptionPane.showMessageDialog(this, msg, "Game Over", JOptionPane.INFORMATION_MESSAGE);
-            Player loggedInPlayer = gameState.getPlayers().get(0);
-            try {
-                TileGenerator.sendNetworkMessage(
-                "SAVE_STATS:" + loggedInPlayer.getScore()
-                + "|" + gameState.getTilesPlaced(gameState.getCurrentPlayerIndex())
-                + "|1"
-            );
-            } catch (Exception e) {
-                e.printStackTrace();
+
+            if (online && !statsSaved && localPlayerIndex >= 0 && localPlayerIndex < gameState.getPlayerCount()) {
+                statsSaved = true;
+                Player localPlayer = gameState.getPlayers().get(localPlayerIndex);
+                try {
+                    TileGenerator.sendNetworkMessage(
+                        "SAVE_STATS:" + localPlayer.getScore()
+                        + "|" + gameState.getTilesPlaced(localPlayerIndex)
+                        + "|1"
+                    );
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
             }
         }
+    }
+
+    public void disconnectChat() {
+        chatPanel.setConnected(false, "Disconnected from server.");
     }
 
     public void handleNetworkMessage(String msg) {
         if (msg == null) return;
 
-        if (msg.equals("ROTATE_CCW")) {
+        if (msg.startsWith("CHAT:")) {
+            String[] parts = msg.split(":", 3);
+            if (parts.length == 3) {
+                try {
+                    int playerNumber = Integer.parseInt(parts[1]);
+                    if (playerNumber >= 1 && playerNumber <= gameState.getPlayerCount()) {
+                        String senderName = gameState.getPlayers().get(playerNumber - 1).getName();
+                        chatPanel.addMessage(senderName, parts[2]);
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+        } else if (msg.equals("ROTATE_CCW")) {
             Tile tile = gameState.getCurrentTile();
             if (tile != null) {
                 tile.rotateCounterClockwise();
@@ -188,18 +239,16 @@ public class Tilecraft extends JFrame {
                 boardGrid.handleCellAction(row, col, button, shift, true);
             }
         } else if (msg.startsWith("CLAIM:")) {
-            // Format: CLAIM:flagId:x:y:playerIndex:points:row:col:subR:subC
+            // Claims use board coordinates so flags line up on every screen.
             String[] parts = msg.split(":");
-            if (parts.length == 10) {
+            if (parts.length == 8) {
                 int id = Integer.parseInt(parts[1]);
-                int x = Integer.parseInt(parts[2]);
-                int y = Integer.parseInt(parts[3]);
-                int playerIdx = Integer.parseInt(parts[4]);
-                double points = Double.parseDouble(parts[5]);
-                int r = Integer.parseInt(parts[6]);
-                int c = Integer.parseInt(parts[7]);
-                int sr = Integer.parseInt(parts[8]);
-                int sc = Integer.parseInt(parts[9]);
+                int playerIdx = Integer.parseInt(parts[2]);
+                double points = Double.parseDouble(parts[3]);
+                int r = Integer.parseInt(parts[4]);
+                int c = Integer.parseInt(parts[5]);
+                int sr = Integer.parseInt(parts[6]);
+                int sc = Integer.parseInt(parts[7]);
 
                 FeatureEvaluator.EvalResult res = FeatureEvaluator.evaluateFeature(
                     boardGrid.getBoard(), r, c, sr, sc, claimedFeatureNodes
@@ -210,7 +259,7 @@ public class Tilecraft extends JFrame {
 
                 gameState.getPlayers().get(playerIdx).addPoints(points);
                 gameState.markClaimedThisTurn();
-                flagOverlay.lockMarkerFromNetwork(id, x, y);
+                flagOverlay.lockMarkerFromNetwork(id, new int[]{r, c, sr, sc});
                 scoreboard.refreshScores();
                 updateUIState();
             }
@@ -257,7 +306,7 @@ public class Tilecraft extends JFrame {
         final int stackIndex;
         int x;
         int y;
-        boolean lockedOnBoard = false;
+        int[] claimedCell;
 
         FlagMarker(int id, Color color, int pileIndex, int stackIndex) {
             this.id = id;
@@ -291,9 +340,9 @@ public class Tilecraft extends JFrame {
                         return;
                     }
 
-                    updatePilePositions();
+                    updateMarkerPositions();
                     FlagMarker hit = findTopMarkerAt(e.getX(), e.getY());
-                    if (hit != null && !hit.lockedOnBoard && hit.pileIndex == gameState.getCurrentPlayerIndex()) {
+                    if (hit != null && hit.claimedCell == null && hit.pileIndex == gameState.getCurrentPlayerIndex()) {
                         activeMarker = hit;
                         offsetX = e.getX() - activeMarker.x;
                         offsetY = e.getY() - activeMarker.y;
@@ -315,10 +364,11 @@ public class Tilecraft extends JFrame {
                 @Override
                 public void mouseReleased(MouseEvent e) {
                     if (activeMarker != null) {
+                        activeMarker.x = e.getX() - offsetX;
+                        activeMarker.y = e.getY() - offsetY;
                         Point gridPt = SwingUtilities.convertPoint(FlagOverlay.this, activeMarker.x, activeMarker.y, boardGrid);
                         int[] cellInfo = boardGrid.getGridAndSubCellAt(gridPt);
 
-                        boolean claimedSuccess = false;
                         if (cellInfo != null) {
                             int r = cellInfo[0];
                             int c = cellInfo[1];
@@ -330,8 +380,7 @@ public class Tilecraft extends JFrame {
                             );
 
                             if (res.validAndComplete) {
-                                claimedSuccess = true;
-                                activeMarker.lockedOnBoard = true;
+                                activeMarker.claimedCell = cellInfo;
                                 claimedFeatureNodes.addAll(res.featureNodes);
 
                                 Player current = gameState.getCurrentPlayer();
@@ -342,8 +391,8 @@ public class Tilecraft extends JFrame {
                                 updateUIState();
 
                                 TileGenerator.sendNetworkMessage(
-                                    "CLAIM:" + activeMarker.id + ":" + activeMarker.x + ":" + activeMarker.y + ":"
-                                    + gameState.getCurrentPlayerIndex() + ":" + res.points + ":"
+                                    "CLAIM:" + activeMarker.id + ":" + gameState.getCurrentPlayerIndex()
+                                    + ":" + res.points + ":"
                                     + r + ":" + c + ":" + sr + ":" + sc
                                 );
 
@@ -354,12 +403,8 @@ public class Tilecraft extends JFrame {
                             }
                         }
 
-                        if (!claimedSuccess) {
-                            activeMarker.lockedOnBoard = false;
-                            updatePilePositions();
-                        }
-
                         activeMarker = null;
+                        updateMarkerPositions();
                         repaint();
                     }
                 }
@@ -369,8 +414,7 @@ public class Tilecraft extends JFrame {
             addMouseMotionListener(adapter);
         }
 
-        public void lockMarkerFromNetwork(int id, int x, int y) {
-            updatePilePositions();
+        public void lockMarkerFromNetwork(int id, int[] cell) {
             FlagMarker target = null;
             for (FlagMarker m : markers) {
                 if (m.id == id) {
@@ -379,16 +423,14 @@ public class Tilecraft extends JFrame {
                 }
             }
             if (target != null) {
-                target.lockedOnBoard = true;
-                target.x = x;
-                target.y = y;
+                target.claimedCell = cell;
                 markers.remove(target);
                 markers.add(target);
                 repaint();
             }
         }
 
-        private void updatePilePositions() {
+        private void updateMarkerPositions() {
             if (!flagBoxPanel.isShowing()) return;
             Point boxOrigin = SwingUtilities.convertPoint(flagBoxPanel, 0, 0, this);
             int numPlayers = gameState.getPlayerCount();
@@ -396,7 +438,13 @@ public class Tilecraft extends JFrame {
             int baseCenterY = boxOrigin.y + flagBoxPanel.getHeight() / 2 + 12;
 
             for (FlagMarker m : markers) {
-                if (!m.lockedOnBoard && m != activeMarker) {
+                if (m.claimedCell != null) {
+                    int[] cell = m.claimedCell;
+                    Point center = boardGrid.getSubCellCenter(cell[0], cell[1], cell[2], cell[3]);
+                    Point position = SwingUtilities.convertPoint(boardGrid, center, this);
+                    m.x = position.x;
+                    m.y = position.y;
+                } else if (m != activeMarker) {
                     m.x = boxOrigin.x + slotWidth * m.pileIndex + slotWidth / 2;
                     m.y = baseCenterY - (m.stackIndex * 4);
                 }
@@ -421,15 +469,15 @@ public class Tilecraft extends JFrame {
             if (gameState.isGameOver() || !gameState.isTilePlacedThisTurn() || gameState.hasClaimedThisTurn()) {
                 return false;
             }
-            updatePilePositions();
+            updateMarkerPositions();
             FlagMarker hit = findTopMarkerAt(x, y);
-            return hit != null && !hit.lockedOnBoard && hit.pileIndex == gameState.getCurrentPlayerIndex();
+            return hit != null && hit.claimedCell == null && hit.pileIndex == gameState.getCurrentPlayerIndex();
         }
 
         @Override
         protected void paintComponent(Graphics g) {
             super.paintComponent(g);
-            updatePilePositions();
+            updateMarkerPositions();
 
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
