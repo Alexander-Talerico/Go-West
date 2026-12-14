@@ -84,11 +84,12 @@ public class Client {
         public BackgroundPanel(String imagePath) {
             setBackground(new Color(45, 55, 65));
             try {
-                File f = new File(imagePath);
+                File jarDir = new File(Client.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getParentFile();
+                File f = new File(jarDir, imagePath);
                 if (f.exists()) {
                     background = ImageIO.read(f);
                 }
-            } catch (IOException e) {
+            } catch (Exception e) {
                 System.out.println("Could not load " + imagePath);
             }
         }
@@ -126,6 +127,7 @@ public class Client {
                 JLabel statsLabel = new JLabel("Log in to Create or Join a Room", SwingConstants.CENTER);
                 statsLabel.setForeground(Color.WHITE);
                 statsLabel.setFont(new Font("SansSerif", Font.BOLD, 16));
+
 
                 BackgroundPanel backgroundPanel = new BackgroundPanel("background.png");
                 backgroundPanel.setLayout(new GridBagLayout());

@@ -8,6 +8,7 @@ import java.awt.Point;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
+import java.io.File;
 import java.net.URL;
 
 import javax.sound.sampled.AudioInputStream;
@@ -245,7 +246,15 @@ public class Grid extends JPanel {
     private Clip loadSound(String fileName) {
         try {
             URL soundLocation = getClass().getResource(fileName);
+            if (soundLocation == null) {
+                File jarDir = new File(Grid.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getParentFile();
+                File f = new File(jarDir, fileName.startsWith("/") ? fileName.substring(1) : fileName);
+                if (f.exists()) {
+                    soundLocation = f.toURI().toURL();
+                }
+            }
             if (soundLocation == null) return null;
+
             AudioInputStream audio = AudioSystem.getAudioInputStream(soundLocation);
             Clip clip = AudioSystem.getClip();
             clip.open(audio);
